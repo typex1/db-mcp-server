@@ -6,7 +6,7 @@ Travel-related MCP prompts for Deutsche Bahn services
 # Import MCP instance from shared module
 from server_instance import mcp
 from tools.station_tools import get_station_by_name, get_stations_by_position
-from tools.timetable_tools import get_recent_timetable_changes, get_full_timetable_changes, get_planned_timetable
+from tools.timetable_tools import get_live_board, get_full_timetable_changes, _fetch_board, _normalize_board, _parse_date, _berlin_tz
 from tools.parking_tools import get_parking_by_station, get_parking_prognoses
 from tools.facility_tools import find_facilities
 
@@ -116,17 +116,46 @@ async def parking_prognosis_prompt(station_name: str, datetime: str):
     
     return [{"role": "user", "content": {"type": "text", "text": summary}}]
 
+def _msg_text(message) -> str:
+    """Render a bilingual {"de","en"} message as 'German / English' (or whichever exists)."""
+    if isinstance(message, dict):
+        return " / ".join(t for t in (message.get("de"), message.get("en")) if t)
+    return str(message)
+
+
+def _format_stop_line(stop: dict) -> str:
+    """One compact line for a normalised OpenBoards stop entry."""
+    train = stop.get("train") or stop.get("line") or "?"
+    direction = stop.get("destination") if stop.get("type") == "departure" else stop.get("origin")
+    arrow = "to" if stop.get("type") == "departure" else "from"
+    sched = (stop.get("scheduled_time") or "")[11:16]
+    platform = stop.get("platform") or stop.get("scheduled_platform") or "?"
+    line = f"{sched} **{train}** {arrow} {direction} (Platform {platform})"
+    if stop.get("cancelled") or stop.get("journey_cancelled"):
+        return f"❌ {line}: CANCELLED"
+    delay = stop.get("delay_minutes") or 0
+    if delay:
+        line = f"⏰ {line}: {delay:+d} min"
+    elif stop.get("platform_changed"):
+        line = f"🚉 {line}: platform change {stop.get('scheduled_platform')} → {stop.get('platform')}"
+    else:
+        line = f"🚂 {line}"
+    if stop.get("platform_changed") and delay:
+        line += f", platform {stop.get('scheduled_platform')} → {stop.get('platform')}"
+    return line
+
+
 @mcp.prompt(
-    name="recent_timetable_changes",
-    title="Real-Time Train Delays & Service Disruptions", 
-    description="Get the latest train delays, cancellations, and platform changes from the last 2 minutes. Essential for current travel situations and real-time journey adjustments. Shows immediate disruptions affecting your departure station."
+    name="live_departures",
+    title="Live Departure Board, Delays & Service Disruptions",
+    description="Show the live departure board of a German railway station for the next 30 minutes: real-time departure times, delays, cancellations and platform changes. Essential for current travel situations and real-time journey adjustments."
 )
-async def recent_timetable_changes_prompt(station_name: str):
-    """Get recent timetable changes for a station"""
+async def live_departures_prompt(station_name: str):
+    """Get the live departure board for a station"""
     
     station_search = await get_station_by_name(name=station_name, limit=1)
     if not station_search:
-        return [{"role": "user", "content": {"type": "text", "text": f"Error: Station {station_name} could not be found in timetable database."}}]
+        return [{"role": "user", "content": {"type": "text", "text": f"Error: Station {station_name} could not be found in the station database."}}]
     
     # Get main EVA number from StaDa station
     main_eva = None
@@ -137,32 +166,21 @@ async def recent_timetable_changes_prompt(station_name: str):
     if not main_eva:
         return [{"role": "user", "content": {"type": "text", "text": f"Error: No EVA number found for {station_name}."}}]
     eva_number = str(main_eva)
-    changes = await get_recent_timetable_changes(eva_number=eva_number)
+    board = await get_live_board(eva_number=eva_number, board="departures", minutes=30)
     
-    if not changes.get("stops"):
-        return [{"role": "user", "content": {"type": "text", "text": f"✅ No recent changes reported for {station_name} in the last 2 minutes."}}]
+    if not board.get("stops"):
+        return [{"role": "user", "content": {"type": "text", "text": f"ℹ️ No departures listed for {station_name} in the next 30 minutes. {board.get('note', '')}"}}]
     
-    summary = f"🚨 Recent Changes at {station_name} (Last 2 Minutes):\\n\\n"
+    summary = f"🚉 Live Departures at {board.get('station', station_name)} (next 30 minutes):\n\n"
     
-    for stop in changes["stops"][:10]:  # Limit to 10 most recent
-        trip = stop.get('tripLabel', {})
-        line = f"{trip.get('category', '')} {trip.get('trip_number', '')}"
-        
-        if stop.get("departure"):
-            event = stop["departure"]
-            direction = event.get('planned_path', '').split('|')[-1] if event.get('planned_path') else 'Unknown'
-            
-            if event.get("changed_status") == "c":
-                summary += f"❌ **{line}** to {direction}: CANCELLED\\n"
-            elif event.get("delay"):
-                delay_min = event.get("delay", 0)
-                summary += f"⏰ **{line}** to {direction}: +{delay_min} min delay\\n"
-            elif event.get("changed_platform"):
-                old_platform = event.get("planned_platform", "?")
-                new_platform = event.get("changed_platform", "?")
-                summary += f"🚉 **{line}** to {direction}: Platform change {old_platform} → {new_platform}\\n"
+    for stop in board["stops"][:15]:  # Limit to 15 departures
+        summary += _format_stop_line(stop) + "\n"
     
-    summary += "\\n💡 Check departure boards for the most current information."
+    deviations = [s for s in board["stops"] if s.get("cancelled") or (s.get("delay_minutes") or 0) >= 5 or s.get("platform_changed")]
+    summary += f"\n{len(deviations)} of {len(board['stops'])} departures with cancellations, delays >= 5 min or platform changes."
+    for text in board.get("station_messages", [])[:3]:
+        summary += f"\nℹ️ {_msg_text(text)}"
+    summary += "\n\n💡 Times are real-time forecasts from DB OpenBoards; check departure boards for the most current information."
     
     return [{"role": "user", "content": {"type": "text", "text": summary}}]
 
@@ -188,41 +206,35 @@ async def planned_timetable_window_prompt(station_name: str, date: str, start_ti
         return [{"role": "user", "content": {"type": "text", "text": f"Error: No EVA number found for {station_name}."}}]
     eva_number = str(main_eva)
     
-    # Get timetable data for the start hour
-    start_hour = start_time[:2]
-    timetable = await get_planned_timetable(eva_number=eva_number, date=date, hour=start_hour)
+    # OpenBoards takes an arbitrary window (max 8 h), so query exactly the requested span.
+    from datetime import datetime, timedelta
+    try:
+        day = _parse_date(date)
+        tz = _berlin_tz()
+        start_dt = datetime.strptime(start_time.strip(), "%H:%M" if ":" in start_time else "%H%M").replace(year=day.year, month=day.month, day=day.day, tzinfo=tz)
+        end_dt = datetime.strptime(end_time.strip(), "%H:%M" if ":" in end_time else "%H%M").replace(year=day.year, month=day.month, day=day.day, tzinfo=tz)
+    except ValueError as e:
+        return [{"role": "user", "content": {"type": "text", "text": f"Error: invalid date/time ({e}). Use date=YYMMDD and times as HHMM or HH:MM."}}]
+    if end_dt <= start_dt or end_dt - start_dt > timedelta(hours=8):
+        return [{"role": "user", "content": {"type": "text", "text": "Error: end_time must be after start_time and the window must not exceed 8 hours."}}]
+    
+    try:
+        response = await _fetch_board(eva_number, "departures", start_dt, end_dt)
+    except Exception as e:
+        return [{"role": "user", "content": {"type": "text", "text": f"❌ Error retrieving timetable: {e}"}}]
+    timetable = _normalize_board(response, "departures", eva_number, start_dt, end_dt, "no departures in window")
     
     if not timetable.get("stops"):
-        return [{"role": "user", "content": {"type": "text", "text": f"No scheduled trains found for {station_name} during the specified time window."}}]
+        return [{"role": "user", "content": {"type": "text", "text": f"No scheduled departures found for {station_name} between {start_time} and {end_time} on {date}."}}]
     
-    summary = f"🚂 Scheduled Trains at {station_name}\\n"
-    summary += f"📅 {date} from {start_time} to {end_time}:\\n\\n"
+    summary = f"🚂 Scheduled Departures at {timetable.get('station', station_name)}\n"
+    summary += f"📅 {start_dt.strftime('%Y-%m-%d')} from {start_dt.strftime('%H:%M')} to {end_dt.strftime('%H:%M')}:\n\n"
     
-    from datetime import datetime
-    start_dt = datetime.strptime(date + start_time, "%y%m%d%H%M")
-    end_dt = datetime.strptime(date + end_time, "%y%m%d%H%M")
-    
-    found_trains = False
     for stop in timetable["stops"]:
-        event = stop.get("departure", stop.get("arrival"))
-        if not event or not event.get("planned_time"):
-            continue
-            
-        event_dt = datetime.strptime(event["planned_time"], "%y%m%d%H%M")
-        
-        if start_dt <= event_dt <= end_dt:
-            found_trains = True
-            trip = stop.get('tripLabel', {})
-            line = f"{trip.get('category', '')} {trip.get('trip_number', '')}"
-            direction = event.get('planned_path', '').split('|')[-1] if event.get('planned_path') else 'Unknown'
-            time_str = event["planned_time"][-4:]  # Last 4 chars = HHMM
-            platform = event.get('planned_platform', '?')
-            
-            event_type = "🚂" if "departure" in stop else "🚃"
-            summary += f"{event_type} {time_str} - **{line}** to {direction} (Platform {platform})\\n"
+        summary += _format_stop_line(stop) + "\n"
     
-    if not found_trains:
-        summary += "ℹ️ No trains scheduled during this specific time window."
+    if timetable.get("note"):
+        summary += f"\nℹ️ {timetable['note']}"
     
     return [{"role": "user", "content": {"type": "text", "text": summary}}]
 
@@ -318,7 +330,7 @@ async def nearby_stations_prompt(latitude: float, longitude: float, radius: floa
 @mcp.prompt(
     name="current_disruptions",
     title="Comprehensive Service Disruption Overview",
-    description="Get a complete overview of current train service disruptions, delays, and cancellations at a station. Combines real-time updates from the last 2 minutes with all known future disruptions. Essential for understanding the current service situation."
+    description="Get a complete overview of current train service disruptions, delays, and cancellations at a station for the next two hours (departures and arrivals, live data from DB OpenBoards). Essential for understanding the current service situation."
 )
 async def current_disruptions_prompt(station_name: str):
     """Get comprehensive disruption information for a station"""
@@ -338,48 +350,35 @@ async def current_disruptions_prompt(station_name: str):
         return [{"role": "user", "content": {"type": "text", "text": f"Error: No EVA number found for {station_name}."}}]
     eva_number = str(main_eva)
     
-    # Get both recent changes and full changes
+    # Deviations for departures and arrivals in the next 2 hours (OpenBoards)
     try:
-        recent_changes = await get_recent_timetable_changes(eva_number=eva_number)
-        full_changes = await get_full_timetable_changes(eva_number=eva_number)
+        dep_changes = await get_full_timetable_changes(eva_number=eva_number, hours=2, board="departures")
+        arr_changes = await get_full_timetable_changes(eva_number=eva_number, hours=2, board="arrivals")
         
-        summary = f"📊 Service Status Overview for **{station_name}**\\n\\n"
+        summary = f"📊 Service Status Overview for **{dep_changes.get('station', station_name)}** (next 2 hours)\n\n"
         
-        # Process recent changes (last 2 minutes)
-        if recent_changes.get("stops"):
-            summary += "🔥 **IMMEDIATE UPDATES** (last 2 minutes):\\n"
-            for stop in recent_changes["stops"][:5]:  # Limit to 5 most recent
-                trip = stop.get('tripLabel', {})
-                line = f"{trip.get('category', '')} {trip.get('trip_number', '')}"
-                
-                if stop.get("departure"):
-                    event = stop["departure"]
-                    direction = event.get('planned_path', '').split('|')[-1] if event.get('planned_path') else 'Unknown'
-                    if event.get("changed_status") == "c":
-                        summary += f"❌ {line} to {direction}: CANCELLED\\n"
-                    elif event.get("delay"):
-                        delay_min = event.get("delay", 0)
-                        summary += f"⏰ {line} to {direction}: +{delay_min} minutes delay\\n"
-            summary += "\\n"
-        
-        # Process full changes  
-        if full_changes.get("stops"):
-            summary += "📋 **ALL KNOWN DISRUPTIONS:**\\n"
-            cancelled_count = 0
-            delayed_count = 0
+        for label, changes in (("DEPARTURES", dep_changes), ("ARRIVALS", arr_changes)):
+            stops = changes.get("stops", [])
+            checked = changes.get("entries_checked", 0)
+            cancelled = [s for s in stops if s.get("cancelled") or s.get("journey_cancelled")]
+            delayed = [s for s in stops if s not in cancelled and (s.get("delay_minutes") or 0) >= 5]
+            platform = [s for s in stops if s not in cancelled and s.get("platform_changed")]
             
-            for stop in full_changes["stops"]:
-                if stop.get("departure"):
-                    event = stop["departure"]
-                    if event.get("changed_status") == "c":
-                        cancelled_count += 1
-                    elif event.get("delay"):
-                        delayed_count += 1
-            
-            summary += f"• {cancelled_count} trains cancelled\\n"
-            summary += f"• {delayed_count} trains delayed\\n"
+            summary += f"📋 **{label}** ({checked} trains checked):\n"
+            summary += f"• {len(cancelled)} cancelled, {len(delayed)} delayed >= 5 min, {len(platform)} platform changes\n"
+            for stop in (cancelled + sorted(delayed, key=lambda s: -(s.get('delay_minutes') or 0)))[:8]:
+                summary += _format_stop_line(stop) + "\n"
+                for text in stop.get("messages", [])[:1]:
+                    summary += f"   ↳ {_msg_text(text)}\n"
+            summary += "\n"
         
-        if not recent_changes.get("stops") and not full_changes.get("stops"):
+        station_messages = dep_changes.get("station_messages") or arr_changes.get("station_messages") or []
+        if station_messages:
+            summary += "ℹ️ **STATION NOTICES:**\n"
+            for text in station_messages[:3]:
+                summary += f"• {_msg_text(text)}\n"
+        
+        if not dep_changes.get("stops") and not arr_changes.get("stops"):
             summary += "✅ **No current disruptions reported** for this station."
         
     except Exception as e:

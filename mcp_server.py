@@ -11,7 +11,7 @@ from mcp.server.mcpserver import MCPServer
 from authlib.oauth2.rfc6750 import BearerTokenValidator
 
 from config import (
-    DB_API_KEY, DB_API_SECRET, BASE_URL_TIMETABLES, BASE_URL_STADA,
+    DB_API_KEY, DB_API_SECRET, BASE_URL_OPENBOARDS, BASE_URL_STADA,
     BASE_URL_PARKING, BASE_URL_FASTA,
 )
 

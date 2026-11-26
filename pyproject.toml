@@ -1,7 +1,7 @@
 [project]
 name = "db-mcp-server"
 version = "1.0.0"
-description = "MCP server wrapping Deutsche Bahn public APIs (StaDa, Timetables, FaSta, Parking)"
+description = "MCP server wrapping Deutsche Bahn public APIs (StaDa, OpenBoards, FaSta, Parking)"
 requires-python = ">=3.11"
 # Pinned to the versions this clone was verified against (mcp 2.x API).
 dependencies = [

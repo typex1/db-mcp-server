@@ -88,7 +88,9 @@ def _get_cloud_run_url():
 CLOUD_RUN_URL = _get_cloud_run_url()
 
 # --- API Base URLs ---
-BASE_URL_TIMETABLES = "https://apis.deutschebahn.com/db-api-marketplace/apis/timetables/v1"
+# OpenBoards replaces the Timetables API (timetables/v1, deprecated by DB InfraGO;
+# no new subscriptions since Nov 2026, shutdown planned mid-2027).
+BASE_URL_OPENBOARDS = "https://apis.deutschebahn.com/db-api-marketplace/apis/open-boards/v1"
 BASE_URL_STADA = "https://apis.deutschebahn.com/db-api-marketplace/apis/station-data/v2"
 BASE_URL_PARKING = "https://apis.deutschebahn.com/db-api-marketplace/apis/parking-information/db-bahnpark/v2"
 BASE_URL_FASTA = "https://apis.deutschebahn.com/db-api-marketplace/apis/fasta/v2"

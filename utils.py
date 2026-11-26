@@ -102,7 +102,7 @@ async def fetch_from_db_api(url: str, params: dict = None, json_body: dict = Non
         if accept_xml:
             import xmltodict
             # An empty body (HTTP 200, 0 bytes) is a legitimate "no data" answer
-            # from the DB Timetables API, not a parse error.
+            # from some DB XML APIs, not a parse error.
             if not response.text or not response.text.strip():
                 return {}
             try:

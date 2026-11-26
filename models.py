@@ -5,7 +5,7 @@ from typing import List, Optional, Dict, Any
 
 """
 Pydantic models for a comprehensive Deutsche Bahn and mobility services API.
-These models ensure that data from various sources (Timetables, RIS::Stations,
+These models ensure that data from various sources (OpenBoards, RIS::Stations,
 Parking, Facilities, and Shared Mobility) is correctly structured and validated.
 """
 
@@ -30,7 +30,7 @@ class Coordinate2D(BaseModel):
     longitude: float
 
 # ======================================================================================
-# Timetables API Models (XML-based)
+# Legacy Timetables API Models (XML-based; unused since the OpenBoards migration, kept for reference)
 # ======================================================================================
 
 class TripLabel(BaseModel):

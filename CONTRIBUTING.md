@@ -71,7 +71,7 @@ We appreciate your consideration!
 ├── rate_limiter.py           # Security: rate limiting
 ├── tools/                    # MCP Tools
 │   ├── station_tools.py      # Station search and lookup
-│   ├── timetable_tools.py    # Timetables and disruptions
+│   ├── timetable_tools.py    # OpenBoards departure/arrival boards and disruptions
 │   ├── parking_tools.py      # Parking facilities
 │   └── facility_tools.py     # Accessibility services
 ├── resources/                # MCP Resources

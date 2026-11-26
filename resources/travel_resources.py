@@ -4,8 +4,9 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from config import BASE_URL_STADA, BASE_URL_TIMETABLES
+from config import BASE_URL_STADA
 from utils import fetch_from_db_api
+from tools.timetable_tools import get_full_timetable_changes
 
 # Import MCP instance from shared module
 from server_instance import mcp
@@ -353,29 +354,32 @@ async def get_system_disruptions_overview() -> str:
         total_disruptions = 0
         for eva, name in zip(major_stations, station_names):
             try:
-                changes = await fetch_from_db_api(f"{BASE_URL_TIMETABLES}/fchg/{eva}", accept_xml=True)
-                timetable_data = changes.get("timetable", {})
-                stops = timetable_data.get("s", [])
-                
-                if stops:
-                    disrupted_trains = len([s for s in stops if s.get("departure", {}).get("@cs") == "c" or s.get("departure", {}).get("@delay")])
+                # OpenBoards: departures in the next 2 hours, deviations only.
+                changes = await get_full_timetable_changes(eva_number=eva, hours=2)
+                stops = changes.get("stops", [])
+                checked = changes.get("entries_checked", 0)
+
+                if checked:
+                    cancellations = len([s for s in stops if s.get("cancelled") or s.get("journey_cancelled")])
+                    # Count only noticeable delays; 1-2 minute deviations are normal operations.
+                    delays = len([s for s in stops if not s.get("cancelled") and (s.get("delay_minutes") or 0) >= 5])
+                    disrupted_trains = cancellations + delays
                     total_disruptions += disrupted_trains
-                    
+
                     if disrupted_trains > 0:
                         result += f"## {name}\n"
-                        result += f"- **Affected Services**: {disrupted_trains} trains with delays/cancellations\n"
-                        
-                        # Count cancellations vs delays
-                        cancellations = len([s for s in stops if s.get("departure", {}).get("@cs") == "c"])
-                        delays = disrupted_trains - cancellations
-                        
+                        result += f"- **Affected Services**: {disrupted_trains} of {checked} departures (next 2 h) with delays >= 5 min or cancellations\n"
+
                         if cancellations > 0:
                             result += f"- **Cancellations**: {cancellations} trains cancelled\n"
                         if delays > 0:
                             result += f"- **Delays**: {delays} trains delayed\n"
+                        for text in changes.get("station_messages", [])[:3]:
+                            text = " / ".join(t for t in (text.get("de"), text.get("en")) if t) if isinstance(text, dict) else text
+                            result += f"- ℹ️ {text}\n"
                         result += "\n"
                     else:
-                        result += f"## {name}\n✅ No major disruptions reported\n\n"
+                        result += f"## {name}\n✅ No major disruptions reported ({checked} departures checked)\n\n"
                 else:
                     result += f"## {name}\n✅ No disruptions reported\n\n"
                     
