@@ -1,4 +1,4 @@
-# Deutsche Bahn MCP Server (local training fork)
+# Deutsche Bahn MCP Server
 
 A [Model Context Protocol](https://modelcontextprotocol.io) server that wraps four public Deutsche Bahn APIs (station master data, departure/arrival boards, elevator/escalator status, parking) as 13 MCP tools, 7 prompts and 5 resources. An MCP client such as Kiro or Claude Desktop launches it, and the LLM can then answer questions like "Which elevators at Frankfurt Hbf are out of order right now?" with live data.
 
